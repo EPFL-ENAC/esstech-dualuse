@@ -6,6 +6,7 @@
 name: deploy
 
 'on':
+  workflow_dispatch:
   push:
     branches:
       - dev
@@ -18,10 +19,11 @@ env:
 
 jobs:
   deploy:
-    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@v3.1.0
+    uses: EPFL-ENAC/epfl-enac-build-push-deploy-action/.github/workflows/deploy.yml@v5.2.1
     secrets:
       token: ${{ secrets.CD_TOKEN }}
     with:
+      skip_vulnerability_scan: false
       # TODO: adjust to the target deployment org and repo.
       org: epfl-esstech
       repo: dualuse
