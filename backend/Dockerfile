@@ -1,28 +1,37 @@
-FROM python:3.13.6-bookworm
-ENV UV_VERSION=0.9.13
+# Both stages start from Chainguard's Wolfi base: glibc, few packages, patched
+# daily. The venv is built against the libc and the Python it runs on.
+# The digest pins the content of the tag.
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063 AS builder
 
-# System dependencies
-RUN apt update \
-	&& apt install -y \
-	libglew-dev \
-	&& rm -rf /var/lib/apt/lists/*
-
-RUN pip install "uv==$UV_VERSION"
+RUN apk add --no-cache python-3.13 uv
 
 WORKDIR /app
+# uv uses the Python of the image, the one the runtime stage installs too.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
+    UV_PYTHON=/usr/bin/python3.13 UV_PYTHON_DOWNLOADS=never
 
-COPY uv.lock pyproject.toml /app/
-COPY start.sh /app/
-COPY api /app/api
-COPY alembic.ini /app/alembic.ini
-COPY migrations /app/migrations
-COPY scripts /app/scripts
+# Manifests first: the dependency layer is reused until uv.lock changes.
+# --locked installs exactly the versions in uv.lock.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-cache --no-dev --no-install-project
 
-# Install exactly the versions in uv.lock, into the system Python so that
-# start.sh finds alembic and uvicorn on PATH.
-ENV UV_PROJECT_ENVIRONMENT=/usr/local
-RUN uv sync --locked --no-cache
+COPY start.sh alembic.ini ./
+COPY api/ api/
+COPY migrations/ migrations/
+COPY scripts/ scripts/
 
+# Runtime: Python only, no uv, no pip, no compiler.
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063
+
+# The base lags the package repository of Wolfi: take every fixed package.
+RUN apk upgrade --no-cache && apk add --no-cache python-3.13
+
+WORKDIR /app
+COPY --from=builder /app /app
+
+# The image's nonroot user, numeric so k8s runAsNonRoot can verify it.
+USER 65532:65532
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 EXPOSE 8000
 
 ENTRYPOINT ["sh", "start.sh"]
